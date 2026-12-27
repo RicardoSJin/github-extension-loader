@@ -15,9 +15,9 @@ GitHub 插件下载器：一个 Chrome / Edge Manifest V3 扩展，可一键发�
 |---|---|
 | `manifest.json` | 权限：`storage`、`downloads`、`alarms`、`management`（只读）；只允许访问 GitHub 相关域名 |
 | `background.js` | Service worker：状态读写、GitHub API、检查更新、下载 / 解压队列、批量进度、一键检测（`discover`）、已加载版本（`refreshLoaded`）、消息处理 |
-| `core.js` | 纯函数：仓库地址解析（`repoFrom`、`ownerFrom`）、安全文件名（`safeName`）、设置校验（`settings`）、发布包选择（`chooseAsset`、`pickAsset`、`releasePlan`、`derivePattern`）、项目配置（`projectConfig`、`configDiff`）、一键检测（`discoveryTargets`、`repoKind`、`discoverConfig`）、清单与版本（`extensionManifest`、`compareVersions`、`matchExtension`、`reloadDone`、`batchSummary`） |
+| `core.js` | 纯函数：仓库地址解析（`repoFrom`、`ownerFrom`）、安全文件名（`safeName`）、设置校验（`settings`）、发布包选择（`chooseAsset`、`pickAsset`、`releasePlan`、`derivePattern`）、项目配置（`projectConfig`、`configDiff`）、一键检测（`discoveryTargets`、`repoKind`、`discoverConfig`）、扩展清单迁移（`extensionList`、`parseExtensionList`、`compareExtensions`、`storeLinks`、`extensionListHtml`）、清单与版本（`extensionManifest`、`compareVersions`、`matchExtension`、`reloadDone`、`batchSummary`） |
 | `filesystem.js` | 用 File System Access API 写入用户授权的管理目录；目录句柄存在 IndexedDB `plugin-directories`；`readManifest` 只读取目录中已有的清单 |
-| `zip.js` | 自己实现的 ZIP 解压：CRC 校验、路径校验、大小限制 |
+| `zip.js` | 下载发布包（`fetchPackage`）；自己实现的 ZIP 解压：CRC 校验、路径校验、大小限制 |
 | `manager.html` / `manager.js` / `style.css` | 管理页（`options_page`，点击工具栏图标打开） |
 | `examples/RicardoSJin-github-plugins.json` | 可导入的示例配置（作者自己的 7 个公开项目，须与一键检测结果一致，`tests/core.test.js` 会校验） |
 | `tests/` | `node:test` 测试：`core` / `zip` 单元测试，`background.test.js` 与 `sync.test.js` 用模拟的 `chrome.*`、IndexedDB、目录句柄和按 URL 路由的 fetch 测后台流程；`fixtures.js` 是测试辅助（不打包） |
@@ -56,6 +56,8 @@ GitHub 插件下载器：一个 Chrome / Edge Manifest V3 扩展，可一键发�
 - **已加载版本**：`management` 只读使用（`getAll`、`getSelf` 和安装 / 启用事件），不得调用 `setEnabled`、`uninstall`（实测 `setEnabled` 关闭再开启不会从磁盘重新读取新版本）。已解压扩展没有路径信息，按清单名称匹配 `installType === 'development'` 的扩展。`chrome.runtime.reload()` 只用于下载器自己，且仅在没有任务时
 - **后台版本自检**：`background.js` 的 `WORKER` 常量必须等于 `manifest.json` 的 `version`（测试校验）。实测 ego-lite 在同一路径覆盖旧版本后首次加载，可能仍运行旧的后台脚本，页面据此提示重新加载
 - **目录授权**：浏览器重启、扩展重新加载（包括 `chrome.runtime.reload()`），或一段时间没有打开本扩展页面后，目录权限会回到 `prompt`（实测 ego lite 0.6.0.20 的授权提示没有“每次访问时都允许”），需用户在页面点击「恢复目录授权」（`requestPermission`）。因此后台自动解压经常要等用户打开管理页后才能完成
+- **发布包下载**：`fetchPackage` 按“25 秒无数据”和“总计 3 分钟”两个时限中止，期间每 20 秒调用一次扩展 API 保持 service worker 存活；不要改回固定的短总时限
+- **扩展清单迁移**：格式 `browser-extension-list-v1`，只在管理页内读取 `management.getAll`，不经过后台、不写入 `state`。导入的清单是不可信输入：ID、商店、主页和项目名都要经 `parseExtensionList` 校验后才能生成链接；不自动安装扩展
 - **配置导入导出**：格式 `{version: 1, settings, projects}`，最多 500 个项目；不包含下载记录和目录授权
 
 ## 安全约束（不要放宽）

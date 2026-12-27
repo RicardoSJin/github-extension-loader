@@ -4,7 +4,21 @@ export function validPath(name){
   if(!name || name.includes('\\') || name.split('/').some(p=>!p||p==='.'||p==='..'||/[<>:"|?*\x00-\x1f]/.test(p)||/[. ]$/.test(p)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)))throw new Error('压缩包包含不安全路径');
   return name;
 }
-export async function boundedBytes(stream,limit=LIMIT){const reader=stream.getReader();const chunks=[];let size=0;try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>limit)throw new Error('压缩包或解压内容超过 100 MB 限制');chunks.push(value);}}catch(e){await reader.cancel().catch(()=>{});throw e;}const out=new Uint8Array(size);let pos=0;for(const chunk of chunks){out.set(chunk,pos);pos+=chunk.length;}return out;}
+export async function boundedBytes(stream,limit=LIMIT,onChunk){const reader=stream.getReader();const chunks=[];let size=0;try{while(true){const {done,value}=await reader.read();if(done)break;onChunk?.();size+=value.length;if(size>limit)throw new Error('压缩包或解压内容超过 100 MB 限制');chunks.push(value);}}catch(e){await reader.cancel().catch(()=>{});throw e;}const out=new Uint8Array(size);let pos=0;for(const chunk of chunks){out.set(chunk,pos);pos+=chunk.length;}return out;}
+// Slow links may need minutes: give up when data stops arriving, not after a fixed total that no retry could beat.
+export async function fetchPackage(url, stall=25000, total=180000) {
+  const control=new AbortController(), stop=message=>()=>control.abort(new Error(message)); let timer;
+  const alive=()=>{clearTimeout(timer);timer=setTimeout(stop('下载中断：25 秒没有收到数据，请稍后重试'),stall);};
+  const cap=setTimeout(stop('下载超过 3 分钟未完成，请检查网络后重试'),total);
+  // A pending fetch alone does not keep the service worker alive past 30 s of extension API silence.
+  const awake=setInterval(()=>globalThis.chrome?.runtime?.getPlatformInfo?.(),20000);
+  alive();
+  try {
+    const response=await fetch(url,{signal:control.signal});
+    if(!response.ok)throw new Error(`压缩包下载失败 (${response.status})`);
+    return await boundedBytes(response.body,undefined,alive);
+  } finally {clearTimeout(timer);clearTimeout(cap);clearInterval(awake);}
+}
 export async function unpack(bytes){
   const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let end=-1;
   for(let n=bytes.length-22;n>=Math.max(0,bytes.length-65557);n--)if(v.getUint32(n,true)===0x06054b50 && n+22+v.getUint16(n+20,true)===bytes.length){end=n;break;}

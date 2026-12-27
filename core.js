@@ -132,3 +132,43 @@ export function batchSummary(b) {
   for (const r of results) counts[r.code] = (counts[r.code] || 0) + 1;
   return {done:results.length, total:b.repos.length, text:Object.entries(counts).map(([k, n]) => `${outcomes[k] || k} ${n}`).join(' · ')};
 }
+// Migration list of everything installed in this browser (store add-ons, themes and unpacked projects).
+export const LIST_FORMAT = 'browser-extension-list-v1';
+const ID = /^[a-p]{32}$/, webUrl = u => /^https?:\/\//i.test(u || '') ? String(u).slice(0,500) : '';
+export function extensionStore(e) { return e.installType === 'development' ? '' : /^https:\/\/clients2\.google\.com\//.test(e.updateUrl || '') ? 'chrome' : /^https:\/\/edge\.microsoft\.com\//.test(e.updateUrl || '') ? 'edge' : ''; }
+export function storeLinks(e) {
+  const links = {chrome:['Chrome 商店','https://chromewebstore.google.com/detail/' + e.id], edge:['Edge 商店','https://microsoftedge.microsoft.com/addons/detail/' + e.id]};
+  // A bare ID list (e.g. folder names from an old backup) does not say which store it came from.
+  return e.store ? [links[e.store]] : e.unknown ? [links.edge, links.chrome] : [];
+}
+export function extensionList(installed, projects = [], browser = '', time = Date.now()) {
+  const extensions = installed.filter(e => ['extension','theme'].includes(e.type)).map(e => ({id:e.id, name:e.name, version:e.version, type:e.type, enabled:!!e.enabled, installType:e.installType, store:extensionStore(e), homepage:webUrl(e.homepageUrl), repo:projects.find(p => p.extensionId === e.id)?.repo || ''}));
+  return {format:LIST_FORMAT, browser, time, extensions:extensions.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))};
+}
+export function parseExtensionList(text) {
+  let value; try { value = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch {
+    const ids = [...new Set(String(text).match(/(?<![a-z0-9])[a-p]{32}(?![a-z0-9])/g) || [])];
+    if (!ids.length) throw new Error('没有找到扩展清单：请选择导出的 JSON，或包含扩展 ID 的文本');
+    return {browser:'', time:0, extensions:ids.map(id => ({id, name:'', version:'', type:'extension', enabled:true, installType:'', store:'', homepage:'', repo:'', unknown:true}))};
+  }
+  if (value?.format !== LIST_FORMAT || !Array.isArray(value.extensions) || value.extensions.length > 1000) throw new Error('不是下载器导出的扩展清单');
+  const str = (v, n = 200) => typeof v === 'string' ? v.slice(0,n) : '';
+  return {browser:str(value.browser), time:Number.isSafeInteger(value.time) ? value.time : 0, extensions:value.extensions.map(e => {
+    if (!ID.test(e?.id)) throw new Error('清单中的扩展 ID 无效');
+    let repo = ''; try { if (e.repo) repo = repoFrom('https://github.com/' + e.repo); } catch {}
+    return {id:e.id, name:str(e.name), version:str(e.version, 50), type:e.type === 'theme' ? 'theme' : 'extension', enabled:e.enabled !== false, installType:str(e.installType, 20), store:['chrome','edge'].includes(e.store) ? e.store : '', homepage:webUrl(e.homepage), repo};
+  })};
+}
+// The same add-on has different IDs in the two stores, and unpacked copies get an ID per folder, so names are a fallback.
+export function compareExtensions(wanted, installed) {
+  const norm = s => String(s || '').normalize('NFKC').toLowerCase().trim();
+  return wanted.map(e => {
+    const same = installed.find(x => x.id === e.id), found = same || (e.name && installed.find(x => norm(x.name) === norm(e.name)));
+    return {...e, state:!found ? 'missing' : !same ? 'name' : 'same', current:found ? {id:found.id, name:found.name, version:found.version, enabled:!!found.enabled} : null};
+  }).sort((a, b) => (a.state !== 'missing') - (b.state !== 'missing'));
+}
+export function extensionListHtml(list) {
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), link = (t, u) => `<a href="${esc(u)}" target="_blank" rel="noreferrer">${esc(t)}</a>`;
+  const rows = list.extensions.map(e => `<tr><td>${esc(e.name)}${e.enabled ? '' : '（已停用）'}</td><td>${esc(e.version)}</td><td>${[...storeLinks(e).map(l => link(...l)), ...(e.repo ? [link(e.repo, 'https://github.com/' + e.repo)] : []), ...(e.homepage && !e.store ? [link('主页', e.homepage)] : [])].join(' · ') || esc(e.installType === 'development' ? '本地加载，需从源目录重新加载' : '来源未知')}</td><td><code>${esc(e.id)}</code></td></tr>`).join('');
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>浏览器扩展清单</title><style>body{font:14px/1.7 system-ui,sans-serif;margin:32px auto;max-width:1080px;padding:0 20px;color:#233146}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #dfe6ef;padding:8px 12px;text-align:left}</style><h1>浏览器扩展清单</h1><p>${esc(list.browser)} · ${esc(new Date(list.time).toLocaleString('zh-CN'))} · ${list.extensions.length} 个</p><table><tr><th>名称</th><th>版本</th><th>安装来源</th><th>ID</th></tr>${rows}</table></html>`;
+}

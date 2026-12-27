@@ -1,8 +1,8 @@
 import {defaults, repoFrom, safeName, settings, chooseAsset, assetKey, projectConfig, ownerFrom, discoveryTargets, repoKind, discoverConfig, configDiff, sameConfig, extensionManifest, compareVersions, matchExtension, reloadDone} from './core.js';
 import {directory,readyDirectory,writeFiles,readManifest} from './filesystem.js';
-import {boundedBytes,unpack} from './zip.js';
+import {fetchPackage,unpack} from './zip.js';
 // Must equal manifest.json version (checked by tests); lets the page detect a stale service worker script.
-const WORKER = '1.2.0';
+const WORKER = '1.3.0';
 let chain = Promise.resolve();
 let quota;
 function serial(fn) { const next = chain.then(fn); chain = next.catch(() => {}); return next; }
@@ -71,9 +71,7 @@ async function check(s,p,download=false,force=false) {
       if (u.protocol !== 'https:' || u.hostname !== 'github.com') throw new Error('发布包下载地址不受支持');
       if(zip) {
         root ||= await readyDirectory(); p.status='正在下载并解压'; await save(s);
-        const response=await fetch(p.latest.url,{signal:AbortSignal.timeout(25000)});
-        if(!response.ok)throw new Error(`压缩包下载失败 (${response.status})`);
-        const files=await unpack(await boundedBytes(response.body));
+        const files=await unpack(await fetchPackage(p.latest.url));
         const m=extensionManifest(files), old=force?null:await readManifest(root,p.repo), path=`${root.name}/${safeName(p.repo.replace('/','_'))}`;
         if(m && old && compareVersions(m.version,old.version)<0) {
           // Never silently downgrade a newer build already in the folder (e.g. a local development copy).
