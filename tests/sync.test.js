@@ -8,8 +8,8 @@ globalThis.chrome={
  storage:{local:{get:async()=>({state:structuredClone(stored)}),set:async({state})=>{stored=structuredClone(state);}}},
  alarms:{get:async name=>alarms.get(name),create:async(name,v)=>alarms.set(name,v),onAlarm:event('alarm')},
  downloads:{search:async()=>[],download:async()=>1,onChanged:event('download')},
- runtime:{id:SELF,getManifest:()=>({version:'1.2.0'}),onInstalled:event('installed'),onStartup:event('startup'),onMessage:event('message'),openOptionsPage:async()=>{}},action:{onClicked:event('action')},
- management:{getAll:async()=>structuredClone(extensions),getSelf:async()=>({id:SELF,name:'GitHub 插件下载器',version:'1.2.0',installType:'development',enabled:true}),onInstalled:event('m.installed'),onUninstalled:event('m.uninstalled'),onEnabled:event('m.enabled'),onDisabled:event('m.disabled')}
+ runtime:{id:SELF,getManifest:()=>({version:'1.3.0'}),onInstalled:event('installed'),onStartup:event('startup'),onMessage:event('message'),openOptionsPage:async()=>{}},action:{onClicked:event('action')},
+ management:{getAll:async()=>structuredClone(extensions),getSelf:async()=>({id:SELF,name:'GitHub 插件下载器',version:'1.3.0',installType:'development',enabled:true}),onInstalled:event('m.installed'),onUninstalled:event('m.uninstalled'),onEnabled:event('m.enabled'),onDisabled:event('m.disabled')}
 };
 globalThis.indexedDB={open(){const req={};queueMicrotask(()=>{req.result={createObjectStore(){},close(){},transaction(){const tx={objectStore:()=>({put:(v,k)=>{idb[k]=v;return {};},get:k=>({result:idb[k]})})};queueMicrotask(()=>tx.oncomplete?.());return tx;}};req.onsuccess?.();});return req;}};
 const headers={'x-ratelimit-remaining':'40','x-ratelimit-limit':'60','x-ratelimit-reset':'2000000000'};
@@ -90,7 +90,7 @@ test('newer folder version is never downgraded unless forced; same-version reloa
  events['m.installed']({id:ROOT,version:'1.0.5'});await flush();assert.equal(project('root-ext').reload,undefined);
 });
 test('self reload, import overwrite modes and switching folders',async()=>{
- const p=project('root-ext');stored.projects.push({...p,repo:'u/self',extensionId:SELF,reload:{version:'1.2.0',was:'1.1.2'}});
+ const p=project('root-ext');stored.projects.push({...p,repo:'u/self',extensionId:SELF,reload:{version:'1.3.0',was:'1.1.2'}});
  events.installed();await flush();assert.equal(project('self').reload,undefined);
  const changed={...discovered.candidates[0].config,pattern:'other-*.zip'};
  let r=await send('import',{value:{version:1,projects:[changed]},overwrite:false,applySettings:false});assert.deepEqual([r.added,r.updated,r.kept],[0,0,1]);

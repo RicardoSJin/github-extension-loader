@@ -1,6 +1,6 @@
-import {projectConfig,batchSummary,outcomes} from './core.js';
+import {projectConfig,batchSummary,outcomes,extensionList,extensionListHtml,parseExtensionList,compareExtensions,storeLinks} from './core.js';
 import {directory} from './filesystem.js';
-const $=s=>document.querySelector(s); let state; let toastTimer; let discovered; let installed=[];
+const $=s=>document.querySelector(s); let state; let toastTimer; let discovered; let installed=[];let wanted;
 $('#app-version').textContent='v'+chrome.runtime.getManifest().version;
 function toast(message){$('#toast').textContent=message;$('#toast').style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').style.display='none',6500);}
 async function send(type,data={}){const r=await chrome.runtime.sendMessage({type,...data});if(r?.error)throw new Error(r.error);return r;}
@@ -16,7 +16,7 @@ async function refresh(initial=false){const v=chrome.runtime.getManifest().versi
   $('#worker').hidden=s.worker===v;$('#worker-version').textContent=v;render(s,initial);}
 $('#worker-reload').onclick=()=>chrome.runtime.reload();
 function busy(){return !!(state?.queue?.length||state?.projects.some(p=>p.pending)||(state?.batch&&!state.batch.finished));}
-async function loadInstalled(){installed=(await chrome.management?.getAll().catch(()=>[])||[]).filter(e=>e.type==='extension');}
+async function loadInstalled(){everything=await chrome.management?.getAll().catch(()=>[])||[];installed=everything.filter(e=>e.type==='extension');}
 async function openExtensions(id){const url='chrome://extensions/'+(id?'?id='+id:'');try{await chrome.tabs.create({url});}catch{await navigator.clipboard.writeText(url).catch(()=>{});toast('浏览器不允许直接打开，请在地址栏粘贴：'+url);}}
 // Directory bar: the handle lives in IndexedDB; permission usually falls back to "prompt" after a browser restart.
 async function drawDirectory(){
@@ -37,6 +37,31 @@ async function restoreDirectory(){
   const handle=await directory();if(!handle)return chooseDirectory();
   if(await handle.requestPermission({mode:'readwrite'})!=='granted')throw new Error('未授予写入权限，请重试或更换目录');
   await send('directoryChanged',{same:true});await drawDirectory();toast('已恢复目录授权；因授权失效而失败的项目会自动重试。');
+}
+// Migration list: exported here, compared in the new browser. Installation itself always stays with the user.
+let everything=[];
+function save(text,name,type){const u=URL.createObjectURL(new Blob([text],{type}));const a=el('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);}
+async function currentList(){
+  await loadInstalled();const brands=navigator.userAgentData?.brands?.filter(b=>!/not.?a.?brand|^chromium$/i.test(b.brand.replace(/[^\w ]/g,''))).map(b=>`${b.brand} ${b.version}`).join(' ')||'Chromium';
+  const list=extensionList(everything,state?.projects,brands);if(!list.extensions.length)throw new Error('没有读取到已安装的扩展');return list;
+}
+const stamp=()=>new Date().toLocaleDateString('sv-SE');
+$('#list-json').onclick=()=>action(async()=>{const list=await currentList();save(JSON.stringify(list,null,2),`browser-extensions-${stamp()}.json`,'application/json');toast(`已导出 ${list.extensions.length} 个扩展`);},$('#list-json'));
+$('#list-html').onclick=()=>action(async()=>{const list=await currentList();save(extensionListHtml(list),`browser-extensions-${stamp()}.html`,'text/html');toast(`已导出 ${list.extensions.length} 个扩展，可直接用浏览器打开`);},$('#list-html'));
+$('#list-compare').onclick=()=>$('#list-file').click();
+$('#list-file').onchange=()=>action(async()=>{const input=$('#list-file');try{const file=input.files[0];if(!file)return;if(file.size>1024*1024)throw new Error('清单文件超过 1 MB');wanted=parseExtensionList(await file.text());await loadInstalled();drawList();}finally{input.value='';}});
+function drawList(){
+  const root=$('#list-result');root.replaceChildren();if(!wanted)return;
+  const rows=compareExtensions(wanted.extensions,everything),missing=rows.filter(r=>r.state==='missing').length;
+  const head=el('div',undefined,'section-head');head.append(el('p',`清单共 ${rows.length} 个${wanted.browser?`（${wanted.browser}，${date(wanted.time)}）`:''}：缺少 ${missing} 个，已安装 ${rows.length-missing} 个。安装后回到此页会自动刷新。`,'summary'),button('关闭',()=>{wanted=null;drawList();}));
+  const list=el('div',undefined,'candidates');
+  for(const e of rows){
+    const row=el('div',undefined,'candidate extension-row'),links=el('span');
+    if(e.state==='missing')for(const [text,href] of [...storeLinks(e),...(e.homepage&&!e.store&&!e.repo?[['主页',e.homepage]]:[])]){const a=el('a',text);a.href=href;a.target='_blank';a.rel='noreferrer';links.append(a,' ');}
+    if(e.state==='missing'&&e.repo)links.append('由下载器安装：'+e.repo);else if(e.state==='missing'&&!links.childNodes.length)links.append(e.installType==='development'?'本地加载，需从源目录重新加载':'来源未知');
+    row.append(el('span',(e.name||e.current?.name||e.id)+(e.enabled?'':'（原已停用）')),el('span',e.state==='missing'?'缺少':e.current.enabled?'已安装':'已安装 · 已停用',e.state==='missing'?'warn-text':''),el('span',e.current?`v${e.current.version}${e.state==='name'?' · 按名称匹配':''}`:e.version&&'原 v'+e.version),links);list.append(row);
+  }
+  root.append(head,list);
 }
 function owners(){const c={};for(const p of state?.projects||[]){const o=p.repo.split('/')[0];c[o]=(c[o]||0)+1;}return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0];}
 function drawQuota(){const q=state?.quota;$('#quota').textContent=(q?`GitHub 匿名额度：剩余 ${q.remaining}/${q.limit}，${clock(q.reset)} 重置。`:'GitHub 匿名额度为每小时 60 次。')+'检测约消耗 1 + 仓库数 + 插件数 次请求。';}
@@ -161,5 +186,5 @@ $('#config-cancel').onclick=()=>$('#config-dialog').close();
 $('#config-form').onsubmit=async e=>{e.preventDefault();const submit=$('#config-submit');submit.disabled=true;$('#config-error').textContent='';try{await importText($('#config-text').value);$('#config-text').value='';$('#config-dialog').close();}catch(error){$('#config-error').textContent=error.message;}finally{submit.disabled=false;}};
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.state)render(changes.state.newValue);});
 document.addEventListener('toggle',e=>{if(e.target.matches('.project details')&&!e.target.open&&!document.querySelector('.project details[open]'))drawProjects();},true);
-window.addEventListener('focus',()=>action(async()=>{await drawDirectory();await loadInstalled();await refresh();}));
+window.addEventListener('focus',()=>action(async()=>{await drawDirectory();await loadInstalled();drawList();await refresh();}));
 action(async()=>{await loadInstalled();await refresh(true);await drawDirectory();});

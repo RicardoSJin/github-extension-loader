@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {repoFrom,safeName,settings,defaults,chooseAsset,projectConfig,assetKey} from '../core.js';
+import {repoFrom,safeName,settings,defaults,chooseAsset,projectConfig,assetKey,extensionList,extensionListHtml,parseExtensionList,compareExtensions,storeLinks} from '../core.js';
 test('normalize repository and reject invalid origins',()=>{
   assert.equal(repoFrom('https://github.com/owner/repo.git'),'owner/repo');
   assert.equal(repoFrom('https://github.com/owner/repo/releases'),'owner/repo');
@@ -89,4 +89,33 @@ test('versions, extension matching, reload state and batch summary',()=>{
 test('service worker version constant matches manifest',()=>{
   const version=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url))).version;
   assert.equal(readFileSync(new URL('../background.js',import.meta.url),'utf8').match(/const WORKER = '([^']+)'/)[1],version);
+});
+const IDS={cws:'c'.repeat(32),edge:'e'.repeat(32),dev:'d'.repeat(32),theme:'b'.repeat(32),app:'a'.repeat(32)};
+const info=(id,name,extra={})=>({id,name,version:'1.0',type:'extension',enabled:true,installType:'normal',homepageUrl:'',updateUrl:'https://clients2.google.com/service/update2/crx',...extra});
+const machine=[info(IDS.cws,'Bitwarden'),info(IDS.edge,'<b>沉浸式翻译</b>',{updateUrl:'https://edge.microsoft.com/extensionwebstorebase/v1/crx',enabled:false}),info(IDS.dev,'桥同步 · Edge & Chrome',{installType:'development',updateUrl:undefined}),info(IDS.theme,'Dark',{type:'theme'}),info(IDS.app,'PWA',{type:'hosted_app'})];
+test('extension list records store, GitHub project and state, and survives an export / import round trip',()=>{
+ const list=extensionList(machine,[{repo:'RicardoSJin/edge-chrome-sync',extensionId:IDS.dev}],'Edge 150',5);
+ assert.equal(list.extensions.length,4,'web apps are not extensions');
+ const by=Object.fromEntries(list.extensions.map(e=>[e.id,e]));
+ assert.deepEqual([by[IDS.cws].store,by[IDS.edge].store,by[IDS.dev].store],['chrome','edge','']);assert.equal(by[IDS.dev].repo,'RicardoSJin/edge-chrome-sync');assert.equal(by[IDS.edge].enabled,false);
+ assert.match(storeLinks(by[IDS.cws])[0][1],/^https:\/\/chromewebstore\.google\.com\/detail\/c{32}$/);assert.match(storeLinks(by[IDS.edge])[0][1],/^https:\/\/microsoftedge\.microsoft\.com\/addons\/detail\/e{32}$/);assert.deepEqual(storeLinks(by[IDS.dev]),[]);
+ assert.deepEqual(parseExtensionList('\uFEFF'+JSON.stringify(list)).extensions,list.extensions);
+ const html=extensionListHtml(list);assert.ok(!html.includes('<b>沉浸式'));assert.match(html,/已停用/);assert.match(html,/github\.com\/RicardoSJin\/edge-chrome-sync/);
+});
+test('comparison puts missing items first and falls back to names across stores and folders',()=>{
+ const wanted=extensionList(machine,[],'',5).extensions;
+ const result=compareExtensions(wanted,[info('f'.repeat(32),'桥同步 · Edge & Chrome',{version:'1.2.0'}),info(IDS.cws,'Bitwarden 密码管理器',{version:'2.0'})]);
+ assert.deepEqual(result.map(r=>r.state).sort(),['missing','missing','name','same']);assert.equal(result[0].state,'missing');
+ const own=result.find(r=>r.id===IDS.dev);assert.equal(own.current.version,'1.2.0');assert.equal(own.state,'name');
+});
+test('plain ID lists from old backups work, while foreign or unsafe files are rejected',()=>{
+ const old=parseExtensionList(`Name\n----\n${IDS.cws}\n${IDS.edge}  \n${IDS.cws}\nTemp`);
+ assert.deepEqual(old.extensions.map(e=>e.id),[IDS.cws,IDS.edge]);assert.equal(storeLinks(old.extensions[0]).length,2);
+ assert.equal(compareExtensions(old.extensions,machine)[0].state,'same');
+ for(const bad of ['','hello','{}','{"format":"browser-extension-list-v1","extensions":[{"id":"../x"}]}'])assert.throws(()=>parseExtensionList(bad));
+ const e=parseExtensionList(JSON.stringify({format:'browser-extension-list-v1',extensions:[{id:IDS.cws,name:'x',store:'evil',homepage:'javascript:alert(1)',repo:'../../x'}]})).extensions[0];
+ assert.deepEqual([e.store,e.homepage,e.repo],['','','']);
+});
+test('hidden notices stay hidden although .directory sets a display value',()=>{
+ const css=readFileSync(new URL('../style.css',import.meta.url),'utf8');assert.match(css,/\[hidden\]\{display:none!important\}/);
 });
